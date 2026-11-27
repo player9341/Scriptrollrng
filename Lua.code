@@ -1,0 +1,1054 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local FLUENT_URLS = {
+	"https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
+	"https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Fluent.lua",
+	"https://raw.githubusercontent.com/ActualMasterOogway/Fluent/main/Fluent.lua",
+}
+
+local function loadFluentWithFallback()
+	for _, url in ipairs(FLUENT_URLS) do
+		local okHttp, body = pcall(function()
+			return game:HttpGet(url, true)
+		end)
+		if okHttp and type(body) == "string" and #body > 100 then
+			local okChunk, chunk = pcall(loadstring, body)
+			if okChunk and type(chunk) == "function" then
+				local okLib, lib = pcall(chunk)
+				if okLib and type(lib) == "table" and type(lib.CreateWindow) == "function" then
+					return lib
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local Fluent = loadFluentWithFallback()
+if not Fluent then
+	warn("Không tải được thư viện Fluent UI.")
+	return
+end
+
+local Window = Fluent:CreateWindow({
+	Title = "Auto Farm Fluent",
+	SubTitle = "Monster_Place",
+	TabWidth = 120,
+	Size = UDim2.fromOffset(460, 355),
+	Acrylic = false,
+	Theme = "Dark",
+	MinimizeKey = Enum.KeyCode.LeftControl
+})
+
+local Tabs = {
+	Main = Window:AddTab({ Title = "Auto Farm", Icon = "swords" }),
+	Search = Window:AddTab({ Title = "Tìm Chức Năng", Icon = "search" })
+}
+
+local function getUiContainers()
+	local containers = { playerGui }
+	if pcall(function() return CoreGui.Name end) then
+		table.insert(containers, CoreGui)
+	end
+	if typeof(gethui) == "function" then
+		local ok, h = pcall(gethui)
+		if ok and h and not table.find(containers, h) then
+			table.insert(containers, h)
+		end
+	end
+	return containers
+end
+
+local function findFluentScreenGuis()
+	local guis = {}
+	for _, root in ipairs(getUiContainers()) do
+		for _, gui in ipairs(root:GetChildren()) do
+			if gui:IsA("ScreenGui") and gui.Name ~= "FluentMobileToggle" then
+				local matched = false
+				for _, desc in ipairs(gui:GetDescendants()) do
+					if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and (
+						string.find(desc.Text, "Auto Farm Fluent", 1, true)
+						or string.find(desc.Text, "Monster_Place", 1, true)
+					) then
+						matched = true
+						break
+					end
+				end
+				if matched then
+					table.insert(guis, gui)
+				end
+			end
+		end
+	end
+	return guis
+end
+
+local isFluentHidden = false
+
+local function toggleFluentVisibility()
+	isFluentHidden = not isFluentHidden
+	local targetEnabled = not isFluentHidden
+	local guis = findFluentScreenGuis()
+	if #guis > 0 then
+		for _, gui in ipairs(guis) do
+			gui.Enabled = targetEnabled
+		end
+	else
+		pcall(function()
+			if type(Window.Minimize) == "function" then
+				Window:Minimize()
+			end
+		end)
+	end
+end
+
+-- Nút nổi đóng/mở Fluent UI trên Mobile
+local function createMobileToggleButton()
+	local guiParent = (typeof(gethui) == "function" and gethui()) or playerGui or CoreGui
+	local oldToggle = guiParent:FindFirstChild("FluentMobileToggle")
+	if oldToggle then oldToggle:Destroy() end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "FluentMobileToggle"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.DisplayOrder = 999999
+	sg.Parent = guiParent
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 44, 0, 44)
+	btn.Position = UDim2.new(0, 12, 0, 76)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 32, 40)
+	btn.BorderSizePixel = 0
+	btn.Text = "UI"
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 15
+	btn.Active = true
+	btn.ZIndex = 100
+	btn.Parent = sg
+
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+	local stroke = Instance.new("UIStroke", btn)
+	stroke.Color = Color3.fromRGB(80, 140, 255)
+	stroke.Thickness = 1.5
+
+	local dragging = false
+	local moved = false
+	local dragStart = Vector2.zero
+	local startPos = btn.Position
+
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = Vector2.new(input.Position.X, input.Position.Y)
+			startPos = btn.Position
+		end
+	end)
+
+	btn.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local cur = Vector2.new(input.Position.X, input.Position.Y)
+			local delta = cur - dragStart
+			if delta.Magnitude > 8 then moved = true end
+			if moved then
+				btn.Position = UDim2.new(
+					startPos.X.Scale, startPos.X.Offset + delta.X,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end)
+
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if dragging and not moved then
+				toggleFluentVisibility()
+			end
+			dragging = false
+			moved = false
+		end
+	end)
+end
+
+createMobileToggleButton()
+
+-- RemoteEvent helpers
+local function getRemotesFolder()
+	return ReplicatedStorage:FindFirstChild("Remotes")
+end
+
+local function doAutoPunch(targetMob)
+	local remotes = getRemotesFolder()
+	local m1Remote = remotes and remotes:FindFirstChild("M1Action")
+	if m1Remote and m1Remote:IsA("RemoteEvent") then
+		pcall(function()
+			m1Remote:FireServer()
+		end)
+	end
+
+	local char = player.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+
+	local root = targetMob and (targetMob:FindFirstChild("HumanoidRootPart") or targetMob:FindFirstChild("Head"))
+	if root and m1Remote and m1Remote:IsA("RemoteEvent") then
+		pcall(function()
+			m1Remote:FireServer(root.Position)
+		end)
+	end
+end
+
+local function doAutoSkillZ(targetMob)
+	local remotes = getRemotesFolder()
+	local skillRemote = remotes and remotes:FindFirstChild("SkillAction")
+	if skillRemote and skillRemote:IsA("RemoteEvent") then
+		pcall(function()
+			skillRemote:FireServer("SkillZ")
+		end)
+		local root = targetMob and (targetMob:FindFirstChild("HumanoidRootPart") or targetMob:FindFirstChild("Head"))
+		if root then
+			pcall(function()
+				skillRemote:FireServer("SkillZ", root.Position)
+			end)
+		end
+	end
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Z, false, game)
+		task.wait(0.03)
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Z, false, game)
+	end)
+end
+
+-- Trạng thái & cấu hình
+local autoFarmEnabled = false
+local priorityFarmEnabled = false
+local autoPunchEnabled = true
+local autoSkillEnabled = true
+local bringPulseEnabled = false
+local skipStuckMobEnabled = true
+local lowHpEscapeEnabled = false
+local noStunEnabled = false
+local isRetreatingToSky = false
+
+local selectedMobName = ""
+local selectedPrioritySet = {}
+local studOffset = 4
+local SKY_ESCAPE_OFFSET = 40
+local currentTarget = nil
+local isTargetingPriority = false
+local targetEngageTime = 0
+local targetInitialHp = 0
+local skippedMobUntil = {}
+local broughtOnce = {}
+local lastWaitPosition = nil
+local savedWalkSpeed = nil
+local savedJumpPower = nil
+local savedUseJumpPower = nil
+local spawnedMobNames = {}
+local allGameMobNames = {}
+local seenAllGameMobNames = {}
+local stunWatchConnections = {}
+
+local STUN_ATTR_FALSE = { "Stunned", "Stun", "IsStunned", "ActionLock", "SkillLock", "Rooted", "Slowed", "Knocked", "Ragdoll" }
+local STUN_FORCE_NAMES = { "stun", "knock", "kb", "velocity", "bodyposition", "alignposition", "stunforce" }
+local NON_COMBAT_KEYWORDS = { "npc", "shop", "merchant", "quest", "vendor", "dialogue", "dialog", "talk", "bank", "teleporter", "portal", "dummy" }
+
+local function clearStunWatchers()
+	for _, conn in ipairs(stunWatchConnections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(stunWatchConnections)
+end
+
+local function getExpectedSpeedAndJump(char, hum)
+	local baseSpd = char and char:GetAttribute("BaseWalkSpeed")
+	local baseJump = char and char:GetAttribute("BaseJumpPower")
+
+	local targetSpd = (type(baseSpd) == "number" and baseSpd > 0 and baseSpd)
+		or (savedWalkSpeed and savedWalkSpeed > 0 and savedWalkSpeed)
+		or (hum and hum.WalkSpeed > 0 and hum.WalkSpeed)
+		or 32
+
+	local targetJump = (type(baseJump) == "number" and baseJump > 0 and baseJump)
+		or (savedJumpPower and savedJumpPower > 0 and savedJumpPower)
+		or (hum and hum.JumpPower > 0 and hum.JumpPower)
+		or 50
+
+	return targetSpd, targetJump
+end
+
+local function applyNoStunToCharacter()
+	if not noStunEnabled then return end
+	local char = player.Character
+	if not char then return end
+
+	for _, attrName in ipairs(STUN_ATTR_FALSE) do
+		if char:GetAttribute(attrName) == true then
+			pcall(function() char:SetAttribute(attrName, false) end)
+		end
+	end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local targetSpd, targetJump = getExpectedSpeedAndJump(char, hum)
+		if not autoFarmEnabled then
+			hum.PlatformStand = false
+		end
+		if hum.WalkSpeed < targetSpd then
+			hum.WalkSpeed = targetSpd
+		end
+		if hum.JumpPower < targetJump then
+			hum.JumpPower = targetJump
+		end
+	end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root then
+		for _, obj in ipairs(root:GetChildren()) do
+			if obj:IsA("BodyMover") or obj:IsA("LinearVelocity") or obj:IsA("AlignPosition") or obj:IsA("VectorForce") then
+				local lname = string.lower(obj.Name)
+				for _, kw in ipairs(STUN_FORCE_NAMES) do
+					if string.find(lname, kw, 1, true) then
+						pcall(function() obj:Destroy() end)
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+local function bindStunWatchers()
+	clearStunWatchers()
+	if not noStunEnabled then return end
+	local char = player.Character
+	if not char then return end
+
+	table.insert(stunWatchConnections, char:GetAttributeChangedSignal("Stunned"):Connect(function()
+		if noStunEnabled and char:GetAttribute("Stunned") == true then
+			applyNoStunToCharacter()
+		end
+	end))
+
+	table.insert(stunWatchConnections, char:GetAttributeChangedSignal("ActionLock"):Connect(function()
+		if noStunEnabled and char:GetAttribute("ActionLock") == true then
+			applyNoStunToCharacter()
+		end
+	end))
+end
+
+local function restorePlayerMovement()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+
+	if hum then
+		local targetSpd, targetJump = getExpectedSpeedAndJump(char, hum)
+		hum.PlatformStand = false
+		hum.Sit = false
+		hum.WalkSpeed = targetSpd
+		if savedUseJumpPower ~= nil then
+			hum.UseJumpPower = savedUseJumpPower
+		end
+		hum.JumpPower = targetJump
+		pcall(function()
+			hum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end)
+	end
+
+	if root then
+		root.Anchored = false
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+local function capturePlayerMovement()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local targetSpd, targetJump = getExpectedSpeedAndJump(char, hum)
+		savedWalkSpeed = targetSpd
+		savedJumpPower = targetJump
+		savedUseJumpPower = hum.UseJumpPower
+	end
+end
+
+local function hasNonCombatInteraction(model)
+	local lowerName = string.lower(model.Name)
+	for _, kw in ipairs(NON_COMBAT_KEYWORDS) do
+		if string.find(lowerName, kw, 1, true) then
+			return true
+		end
+	end
+	if model:GetAttribute("IsNPC") == true or model:GetAttribute("NPC") == true or model:GetAttribute("HasDialogue") == true then
+		return true
+	end
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") or desc:IsA("Dialog") then
+			return true
+		end
+		local dLower = string.lower(desc.Name)
+		if string.find(dLower, "dialogue", 1, true) or string.find(dLower, "dialog", 1, true) or string.find(dLower, "quest", 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isValidCombatMonster(obj)
+	if not obj or not obj:IsA("Model") then return false end
+	if obj == player.Character then return false end
+	if Players:GetPlayerFromCharacter(obj) then return false end
+	if obj:GetAttribute("IsMonster") == false then return false end
+	if hasNonCombatInteraction(obj) then return false end
+
+	local hum = obj:FindFirstChildOfClass("Humanoid")
+	if not hum then return false end
+	if hum.MaxHealth <= 0 then return false end
+
+	local root = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head")
+	if not root then return false end
+
+	return true
+end
+
+local function getSpawnedServerMobModels()
+	local models = {}
+	local seenModel = {}
+
+	local monsterFolder = workspace:FindFirstChild("Monster_Place")
+	if monsterFolder then
+		for _, obj in ipairs(monsterFolder:GetChildren()) do
+			if isValidCombatMonster(obj) and not seenModel[obj] then
+				local hum = obj:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					seenModel[obj] = true
+					table.insert(models, obj)
+				end
+			end
+		end
+	end
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("Model") and not seenModel[obj] and isValidCombatMonster(obj) then
+			local hum = obj:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				seenModel[obj] = true
+				table.insert(models, obj)
+			end
+		end
+	end
+
+	return models
+end
+
+local function recordGameMobNamesFromWorld()
+	local monsterFolder = workspace:FindFirstChild("Monster_Place")
+	if monsterFolder then
+		for _, obj in ipairs(monsterFolder:GetChildren()) do
+			if isValidCombatMonster(obj) then
+				seenAllGameMobNames[obj.Name] = true
+			end
+		end
+	end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("Model") and isValidCombatMonster(obj) then
+			seenAllGameMobNames[obj.Name] = true
+		end
+	end
+end
+
+local function collectSpawnedMobNames()
+	local names = {}
+	local seen = {}
+	for _, mob in ipairs(getSpawnedServerMobModels()) do
+		if not seen[mob.Name] then
+			seen[mob.Name] = true
+			table.insert(names, mob.Name)
+		end
+	end
+	if #names == 0 then
+		table.insert(names, "Chưa có Mob spawn")
+	end
+	table.sort(names)
+	return names
+end
+
+local function collectAllGameMobNames()
+	recordGameMobNamesFromWorld()
+	local names = {}
+	for name, ok in pairs(seenAllGameMobNames) do
+		if ok and name ~= "" and name ~= "Chưa có Mob spawn" and name ~= "Không có Mob" then
+			table.insert(names, name)
+		end
+	end
+	if #names == 0 then
+		table.insert(names, "Không có Mob")
+	end
+	table.sort(names)
+	return names
+end
+
+local function isSameList(a, b)
+	if #a ~= #b then return false end
+	for i = 1, #a do
+		if a[i] ~= b[i] then return false end
+	end
+	return true
+end
+
+spawnedMobNames = collectSpawnedMobNames()
+selectedMobName = spawnedMobNames[1]
+allGameMobNames = collectAllGameMobNames()
+
+local MobDropdown = Tabs.Main:AddDropdown("SelectMobDropdown", {
+	Title = "Chọn Mob Auto Farm (Đã Spawn)",
+	Values = spawnedMobNames,
+	Multi = false,
+	Default = 1,
+})
+
+MobDropdown:OnChanged(function(Value)
+	selectedMobName = Value
+	if not isTargetingPriority then
+		currentTarget = nil
+		lastWaitPosition = nil
+	end
+end)
+
+local PriorityDropdown = Tabs.Main:AddDropdown("SelectPriorityMobDropdown", {
+	Title = "Chọn Mob Ưu Tiên (Tất Cả Trong Game - Chọn Nhiều)",
+	Values = allGameMobNames,
+	Multi = true,
+	Default = {},
+})
+
+PriorityDropdown:OnChanged(function(Values)
+	table.clear(selectedPrioritySet)
+	if type(Values) == "table" then
+		for k, v in pairs(Values) do
+			if type(k) == "string" and v == true then
+				selectedPrioritySet[k] = true
+			elseif type(v) == "string" and v ~= "" and v ~= "Không có Mob" then
+				selectedPrioritySet[v] = true
+			end
+		end
+	end
+	if isTargetingPriority then
+		currentTarget = nil
+	end
+end)
+
+local function refreshMobListsIfChanged()
+	local latestSpawned = collectSpawnedMobNames()
+	if not isSameList(spawnedMobNames, latestSpawned) then
+		local prevMain = selectedMobName
+		spawnedMobNames = latestSpawned
+		MobDropdown:SetValues(spawnedMobNames)
+
+		local existsMain = false
+		for _, name in ipairs(spawnedMobNames) do
+			if name == prevMain then existsMain = true break end
+		end
+		if existsMain and prevMain ~= "" and prevMain ~= "Chưa có Mob spawn" then
+			MobDropdown:SetValue(prevMain)
+		else
+			MobDropdown:SetValue(spawnedMobNames[1])
+		end
+	end
+
+	local latestAll = collectAllGameMobNames()
+	if not isSameList(allGameMobNames, latestAll) then
+		local prevPriority = {}
+		for k, v in pairs(selectedPrioritySet) do
+			if v then prevPriority[k] = true end
+		end
+
+		allGameMobNames = latestAll
+		PriorityDropdown:SetValues(allGameMobNames)
+
+		local syncedPriority = {}
+		for _, name in ipairs(allGameMobNames) do
+			if prevPriority[name] then
+				syncedPriority[name] = true
+			end
+		end
+		PriorityDropdown:SetValue(syncedPriority)
+	end
+end
+
+local function bindWorldMobAutoScan()
+	local folder = workspace:FindFirstChild("Monster_Place")
+	if folder then
+		folder.ChildAdded:Connect(function(child)
+			if child:IsA("Model") then
+				task.delay(0.15, refreshMobListsIfChanged)
+			end
+		end)
+	end
+	workspace.DescendantAdded:Connect(function(desc)
+		if desc:IsA("Model") and desc:FindFirstChildOfClass("Humanoid") then
+			task.delay(0.2, refreshMobListsIfChanged)
+		end
+	end)
+end
+bindWorldMobAutoScan()
+
+workspace.ChildAdded:Connect(function(child)
+	if child.Name == "Monster_Place" then
+		task.defer(function()
+			bindWorldMobAutoScan()
+			refreshMobListsIfChanged()
+		end)
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.8)
+		refreshMobListsIfChanged()
+	end
+end)
+
+local StudInput = Tabs.Main:AddInput("StudOffsetInput", {
+	Title = "Khoảng Cách Trên Đầu Mob (Studs)",
+	Default = "4",
+	Placeholder = "4",
+	Numeric = true,
+	Finished = false,
+	Callback = function(Value)
+		local num = tonumber(Value)
+		if num and num >= 0 then
+			studOffset = num
+		elseif Value == "" then
+			studOffset = 4
+		end
+	end
+})
+
+StudInput:OnChanged(function(Value)
+	local num = tonumber(Value)
+	if num and num >= 0 then
+		studOffset = num
+	elseif Value == "" then
+		studOffset = 4
+	end
+end)
+
+local function resetTargetTracking()
+	currentTarget = nil
+	isTargetingPriority = false
+	targetEngageTime = 0
+	targetInitialHp = 0
+end
+
+local FarmToggle
+local function setAutoFarm(state)
+	autoFarmEnabled = state
+	if FarmToggle then
+		FarmToggle:SetValue(state)
+	end
+	if autoFarmEnabled then
+		capturePlayerMovement()
+		refreshMobListsIfChanged()
+		table.clear(broughtOnce)
+		table.clear(skippedMobUntil)
+		isRetreatingToSky = false
+		resetTargetTracking()
+		lastWaitPosition = nil
+	else
+		table.clear(broughtOnce)
+		table.clear(skippedMobUntil)
+		isRetreatingToSky = false
+		resetTargetTracking()
+		lastWaitPosition = nil
+		restorePlayerMovement()
+	end
+end
+
+FarmToggle = Tabs.Main:AddToggle("AutoFarmToggle", {
+	Title = "Bật Auto Farm",
+	Default = false
+})
+
+FarmToggle:OnChanged(function(Value)
+	if autoFarmEnabled ~= Value then
+		setAutoFarm(Value)
+	end
+end)
+
+Tabs.Main:AddToggle("PriorityFarmToggle", {
+	Title = "Bật Ưu Tiên Farm",
+	Default = false
+}):OnChanged(function(Value)
+	priorityFarmEnabled = Value
+	currentTarget = nil
+end)
+
+Tabs.Main:AddToggle("BringPulseToggle", {
+	Title = "Bring Thử 1 Nhịp",
+	Default = false
+}):OnChanged(function(Value)
+	bringPulseEnabled = Value
+end)
+
+Tabs.Main:AddToggle("SkipStuckMobToggle", {
+	Title = "Tự Đổi Mob Nếu Không Mất Máu",
+	Default = true
+}):OnChanged(function(Value)
+	skipStuckMobEnabled = Value
+end)
+
+Tabs.Main:AddToggle("AutoPunchToggle", {
+	Title = "Auto Đấm (M1Action)",
+	Default = true
+}):OnChanged(function(Value)
+	autoPunchEnabled = Value
+end)
+
+Tabs.Main:AddToggle("AutoSkillToggle", {
+	Title = "Auto Skill Z (SkillAction)",
+	Default = true
+}):OnChanged(function(Value)
+	autoSkillEnabled = Value
+end)
+
+Tabs.Main:AddToggle("NoStunToggle", {
+	Title = "No Stun",
+	Default = false
+}):OnChanged(function(Value)
+	noStunEnabled = Value
+	if noStunEnabled then
+		capturePlayerMovement()
+		bindStunWatchers()
+		applyNoStunToCharacter()
+	else
+		clearStunWatchers()
+		if not autoFarmEnabled then
+			restorePlayerMovement()
+		end
+	end
+end)
+
+Tabs.Main:AddToggle("LowHpSkyToggle", {
+	Title = "Né Lên Trời 40 Studs Khi Máu < 30%",
+	Default = false
+}):OnChanged(function(Value)
+	lowHpEscapeEnabled = Value
+	if not lowHpEscapeEnabled then
+		isRetreatingToSky = false
+	end
+end)
+
+Tabs.Main:AddButton({
+	Title = "Khôi Phục Di Chuyển Ngay",
+	Callback = function()
+		setAutoFarm(false)
+		restorePlayerMovement()
+	end
+})
+
+-- Tab tìm kiếm & cuộn chức năng
+local functionNames = {
+	{ Name = "Chọn Mob Auto Farm (Đã Spawn)", Desc = "Danh sách mob đang có trên server" },
+	{ Name = "Chọn Mob Ưu Tiên (Tất Cả Trong Game - Chọn Nhiều)", Desc = "Chọn nhiều mob có trong game để ưu tiên" },
+	{ Name = "Khoảng Cách Trên Đầu Mob (Studs)", Desc = "Mặc định 4 studs" },
+	{ Name = "Bật Auto Farm", Desc = "Bật/tắt bám đầu mob và tự đánh" },
+	{ Name = "Bật Ưu Tiên Farm", Desc = "Có mob ưu tiên spawn thì chuyển sang đánh trước, xong quay lại mob thường" },
+	{ Name = "Bring Thử 1 Nhịp", Desc = "Tùy chọn kéo 1 nhịp khi bắt đầu mục tiêu" },
+	{ Name = "Tự Đổi Mob Nếu Không Mất Máu", Desc = "Tạm bỏ qua mob không tụt máu" },
+	{ Name = "Auto Đấm (M1Action)", Desc = "Bật/tắt tự đấm" },
+	{ Name = "Auto Skill Z (SkillAction)", Desc = "Bật/tắt tự dùng SkillZ" },
+	{ Name = "No Stun", Desc = "Gỡ Stunned/ActionLock & giữ tốc độ/nhảy" },
+	{ Name = "Né Lên Trời 40 Studs Khi Máu < 30%", Desc = "Lên 40 studs khi máu < 30%, về đánh khi > 40%" },
+	{ Name = "Khôi Phục Di Chuyển Ngay", Desc = "Mở khóa di chuyển nếu bị kẹt" },
+}
+
+local searchParagraph = Tabs.Search:AddParagraph({
+	Title = "Danh Sách Chức Năng",
+	Content = ""
+})
+
+Tabs.Search:AddInput("SearchFunctionInput", {
+	Title = "Tìm Kiếm Chức Năng",
+	Default = "",
+	Placeholder = "Nhập từ khóa...",
+	Finished = false,
+	Callback = function(query)
+		local q = string.lower(query or "")
+		local lines = {}
+		for _, item in ipairs(functionNames) do
+			if q == "" or string.find(string.lower(item.Name), q, 1, true) or string.find(string.lower(item.Desc), q, 1, true) then
+				table.insert(lines, "• " .. item.Name .. " — " .. item.Desc)
+			end
+		end
+		if #lines == 0 then
+			searchParagraph:SetDesc("Không tìm thấy chức năng khớp.")
+		else
+			searchParagraph:SetDesc(table.concat(lines, "\n"))
+		end
+	end
+})
+
+local function isMobTemporarilySkipped(mob)
+	local skipUntil = skippedMobUntil[mob]
+	if skipUntil then
+		if os.clock() < skipUntil then
+			return true
+		else
+			skippedMobUntil[mob] = nil
+		end
+	end
+	return false
+end
+
+local function isMobAliveValid(mob)
+	if not mob or not mob.Parent or not isValidCombatMonster(mob) or isMobTemporarilySkipped(mob) then
+		return false
+	end
+	local hum = mob:FindFirstChildOfClass("Humanoid")
+	local root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
+	return hum and root and hum.Health > 0
+end
+
+local function getNearestPriorityMob(myPos)
+	if not priorityFarmEnabled then return nil end
+	local hasAny = false
+	for name, enabled in pairs(selectedPrioritySet) do
+		if enabled and name ~= "" and name ~= "Không có Mob" then
+			hasAny = true
+			break
+		end
+	end
+	if not hasAny then return nil end
+
+	local bestMob = nil
+	local bestScore = math.huge
+	for _, mob in ipairs(getSpawnedServerMobModels()) do
+		if selectedPrioritySet[mob.Name] and isMobAliveValid(mob) then
+			local root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
+			if root then
+				local dist = (myPos - root.Position).Magnitude
+				local iframePenalty = (mob:GetAttribute("Iframe") == true) and 150 or 0
+				local score = dist + iframePenalty
+				if score < bestScore then
+					bestScore = score
+					bestMob = mob
+				end
+			end
+		end
+	end
+	return bestMob
+end
+
+local function getNearestMainMob(targetName, myPos)
+	if targetName == "" or targetName == "Chưa có Mob spawn" then return nil end
+
+	local bestMob = nil
+	local bestScore = math.huge
+	for _, mob in ipairs(getSpawnedServerMobModels()) do
+		if mob.Name == targetName and isMobAliveValid(mob) then
+			local root = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
+			if root then
+				local dist = (myPos - root.Position).Magnitude
+				local iframePenalty = (mob:GetAttribute("Iframe") == true) and 150 or 0
+				local score = dist + iframePenalty
+				if score < bestScore then
+					bestScore = score
+					bestMob = mob
+				end
+			end
+		end
+	end
+	return bestMob
+end
+
+local function bringPulseOnce(mob, anchorPos)
+	if not bringPulseEnabled or not mob or not mob.Parent or broughtOnce[mob] then return end
+	broughtOnce[mob] = true
+	local tRoot = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
+	if not tRoot then return end
+	pcall(function()
+		local dest = anchorPos + Vector3.new(0, 0, -2.5)
+		if mob.PrimaryPart then
+			mob:PivotTo(CFrame.new(dest))
+		else
+			tRoot.CFrame = CFrame.new(dest)
+		end
+		tRoot.AssemblyLinearVelocity = Vector3.zero
+		tRoot.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function updateSkyEscapeState(myHum)
+	if not lowHpEscapeEnabled or not myHum or myHum.MaxHealth <= 0 then
+		isRetreatingToSky = false
+		return
+	end
+	local hpRatio = myHum.Health / myHum.MaxHealth
+	if not isRetreatingToSky and hpRatio < 0.30 then
+		isRetreatingToSky = true
+	elseif isRetreatingToSky and hpRatio > 0.40 then
+		isRetreatingToSky = false
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	if noStunEnabled then
+		applyNoStunToCharacter()
+	end
+
+	if not autoFarmEnabled then return end
+
+	local char = player.Character
+	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+	local myHum = char and char:FindFirstChildOfClass("Humanoid")
+	if not myRoot or not myHum or myHum.Health <= 0 then return end
+
+	updateSkyEscapeState(myHum)
+
+	local priorityCandidate = getNearestPriorityMob(myRoot.Position)
+
+	if priorityCandidate then
+		if currentTarget ~= priorityCandidate then
+			currentTarget = priorityCandidate
+			isTargetingPriority = true
+			local pHum = priorityCandidate:FindFirstChildOfClass("Humanoid")
+			targetEngageTime = os.clock()
+			targetInitialHp = pHum and pHum.Health or 0
+			if not isRetreatingToSky then
+				bringPulseOnce(currentTarget, myRoot.Position)
+			end
+		end
+	elseif isTargetingPriority then
+		resetTargetTracking()
+	end
+
+	if currentTarget then
+		local tHum = currentTarget:FindFirstChildOfClass("Humanoid")
+		local stillValid = isMobAliveValid(currentTarget)
+		if isTargetingPriority then
+			stillValid = stillValid and (selectedPrioritySet[currentTarget.Name] == true)
+		else
+			stillValid = stillValid and (currentTarget.Name == selectedMobName)
+		end
+
+		if not stillValid or not tHum then
+			resetTargetTracking()
+		elseif tHum.Health < targetInitialHp - 0.1 then
+			targetInitialHp = tHum.Health
+			targetEngageTime = os.clock()
+		elseif skipStuckMobEnabled and not isRetreatingToSky and currentTarget:GetAttribute("Iframe") ~= true then
+			if (os.clock() - targetEngageTime) >= 2.5 and tHum.Health >= targetInitialHp - 0.1 then
+				skippedMobUntil[currentTarget] = os.clock() + 8
+				resetTargetTracking()
+			end
+		end
+	end
+
+	if not currentTarget then
+		local nextPriority = getNearestPriorityMob(myRoot.Position)
+		if nextPriority then
+			currentTarget = nextPriority
+			isTargetingPriority = true
+		else
+			currentTarget = getNearestMainMob(selectedMobName, myRoot.Position)
+			isTargetingPriority = false
+		end
+		if currentTarget then
+			local tHum = currentTarget:FindFirstChildOfClass("Humanoid")
+			targetEngageTime = os.clock()
+			targetInitialHp = tHum and tHum.Health or 0
+			if not isRetreatingToSky then
+				bringPulseOnce(currentTarget, myRoot.Position)
+			end
+		end
+	end
+
+	myHum.PlatformStand = true
+	myRoot.AssemblyLinearVelocity = Vector3.zero
+	myRoot.AssemblyAngularVelocity = Vector3.zero
+
+	local activeOffset = isRetreatingToSky and SKY_ESCAPE_OFFSET or studOffset
+
+	if currentTarget then
+		local targetHead = currentTarget:FindFirstChild("Head")
+		local targetRoot = currentTarget:FindFirstChild("HumanoidRootPart")
+		local basePart = targetHead or targetRoot
+		if basePart then
+			local targetPos = basePart.Position + Vector3.new(0, (basePart.Size.Y / 2) + activeOffset, 0)
+			local proneCFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(-90), 0, 0)
+			myRoot.CFrame = proneCFrame
+			lastWaitPosition = proneCFrame
+		end
+	else
+		if not lastWaitPosition then
+			lastWaitPosition = myRoot.CFrame
+		end
+		if isRetreatingToSky then
+			local skyWaitPos = lastWaitPosition.Position + Vector3.new(0, SKY_ESCAPE_OFFSET, 0)
+			myRoot.CFrame = CFrame.new(skyWaitPos) * CFrame.Angles(math.rad(-90), 0, 0)
+		else
+			myRoot.CFrame = lastWaitPosition
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.2)
+		if autoFarmEnabled and autoPunchEnabled and not isRetreatingToSky and currentTarget then
+			local tHum = currentTarget:FindFirstChildOfClass("Humanoid")
+			if tHum and tHum.Health > 0 and currentTarget:GetAttribute("Iframe") ~= true then
+				doAutoPunch(currentTarget)
+			end
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.45)
+		if autoFarmEnabled and autoSkillEnabled and not isRetreatingToSky and currentTarget then
+			local tHum = currentTarget:FindFirstChildOfClass("Humanoid")
+			if tHum and tHum.Health > 0 and currentTarget:GetAttribute("Iframe") ~= true then
+				doAutoSkillZ(currentTarget)
+			end
+		end
+	end
+end)
+
+player.CharacterAdded:Connect(function()
+	task.wait(0.2)
+	table.clear(broughtOnce)
+	table.clear(skippedMobUntil)
+	isRetreatingToSky = false
+	resetTargetTracking()
+	restorePlayerMovement()
+	if noStunEnabled then
+		capturePlayerMovement()
+		bindStunWatchers()
+		applyNoStunToCharacter()
+	end
+end)
+
+Window:SelectTab(1)
